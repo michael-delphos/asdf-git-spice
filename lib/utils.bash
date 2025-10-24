@@ -2,9 +2,9 @@
 
 set -euo pipefail
 
-# TODO: Ensure this is the correct GitHub homepage where releases can be downloaded for git-spice.
 GH_REPO="https://github.com/abhinav/git-spice"
 TOOL_NAME="git-spice"
+# shellcheck disable=SC2034
 TOOL_TEST="gs --version"
 
 fail() {
@@ -14,7 +14,6 @@ fail() {
 
 curl_opts=(-fsSL)
 
-# NOTE: You might want to remove this if git-spice is not hosted on GitHub releases.
 if [ -n "${GITHUB_API_TOKEN:-}" ]; then
 	curl_opts=("${curl_opts[@]}" -H "Authorization: token $GITHUB_API_TOKEN")
 fi
@@ -27,24 +26,60 @@ sort_versions() {
 list_github_tags() {
 	git ls-remote --tags --refs "$GH_REPO" |
 		grep -o 'refs/tags/.*' | cut -d/ -f3- |
-		sed 's/^v//' # NOTE: You might want to adapt this sed to remove non-version strings from tags
+		sed 's/^v//'
 }
 
 list_all_versions() {
-	# TODO: Adapt this. By default we simply list the tag names from GitHub releases.
-	# Change this function if git-spice has other means of determining installable versions.
 	list_github_tags
 }
 
+get_platform_arch() {
+	local os arch
+
+	# Detect OS
+	case "$(uname -s)" in
+	Linux) os="Linux" ;;
+	Darwin) os="Darwin" ;;
+	MINGW* | MSYS* | CYGWIN*) os="Windows" ;;
+	*) fail "Unsupported operating system: $(uname -s)" ;;
+	esac
+
+	# Detect architecture
+	case "$(uname -m)" in
+	x86_64) arch="x86_64" ;;
+	aarch64 | arm64) arch="arm64" ;;
+	armv7*) arch="armv7" ;;
+	armv6*) arch="armv6" ;;
+	armv5*) arch="armv5" ;;
+	*) fail "Unsupported architecture: $(uname -m)" ;;
+	esac
+
+	# Special case: Linux ARM64 uses "aarch64" instead of "arm64"
+	if [ "$os" = "Linux" ] && [ "$arch" = "arm64" ]; then
+		arch="aarch64"
+	fi
+
+	echo "${os}-${arch}"
+}
+
 download_release() {
-	local version filename url
+	local version filename url platform_arch
 	version="$1"
 	filename="$2"
 
-	# TODO: Adapt the release URL convention for git-spice
-	url="$GH_REPO/archive/v${version}.tar.gz"
+	# Find the latest version if "latest" is specified
+	if [ "$version" = "latest" ]; then
+		version=$(list_all_versions | sort_versions | tail -n1)
+		if [ -z "$version" ]; then
+			fail "No releases found for $TOOL_NAME."
+		fi
+		echo "Using latest version: $version"
+	fi
 
-	echo "* Downloading $TOOL_NAME release $version..."
+	platform_arch=$(get_platform_arch)
+	url="$GH_REPO/releases/download/v${version}/git-spice.${platform_arch}.tar.gz"
+
+	echo "* Downloading $TOOL_NAME release $version for ${platform_arch}..."
 	curl "${curl_opts[@]}" -o "$filename" -C - "$url" || fail "Could not download $url"
 }
 
@@ -61,7 +96,6 @@ install_version() {
 		mkdir -p "$install_path"
 		cp -r "$ASDF_DOWNLOAD_PATH"/* "$install_path"
 
-		# TODO: Assert git-spice executable exists.
 		local tool_cmd
 		tool_cmd="$(echo "$TOOL_TEST" | cut -d' ' -f1)"
 		test -x "$install_path/$tool_cmd" || fail "Expected $install_path/$tool_cmd to be executable."
